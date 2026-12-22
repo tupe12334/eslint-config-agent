@@ -1,4 +1,5 @@
 import js from '@eslint/js'
+import { fixupRule } from '@eslint/compat'
 import unicorn from 'eslint-plugin-unicorn'
 import earlyReturn from 'eslint-plugin-early-return'
 import switchCase from 'eslint-plugin-switch-case'
@@ -1116,5 +1117,24 @@ const config = defineConfig([
   // Final overrides (index files, switch case, length rules)
   ...overridesConfig(sharedRestrictedSyntax, tsOnlyRestrictedSyntax),
 ])
+
+// ESLint 10 removed context.getFilename() and friends, which several bundled
+// plugins still call. Wrap the rules in place: the plugin objects keep their
+// identity, so consumers that register the same plugin see no conflict.
+const pluginMaps = config.map(entry => entry.plugins).filter(Boolean)
+
+for (const [namespace, plugin] of pluginMaps.flatMap(Object.entries)) {
+  // unicorn supports ESLint 10, and wrapping its context breaks its proxy.
+  if (namespace === 'unicorn' || !plugin.rules) {
+    continue
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(plugin.rules)
+  for (const [name, { value, writable }] of Object.entries(descriptors)) {
+    // Getter-only rule maps (typescript-eslint) already support ESLint 10.
+    if (writable) {
+      Reflect.set(plugin.rules, name, fixupRule(value))
+    }
+  }
+}
 
 export default config
